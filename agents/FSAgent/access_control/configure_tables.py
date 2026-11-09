@@ -30,7 +30,7 @@ def _fetch_write_counters(cur):
 def _fetch_full_access_emails(cur):
     cur.execute(
         """
-        SELECT email FROM "authentication_alloweduser" WHERE user_type = 'admin'
+        SELECT email FROM "authentication_alloweduser" WHERE user_type IN ('admin', 'all_access')
         """
     )
     return [row[0] for row in cur.fetchall()]
