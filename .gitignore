@@ -10,3 +10,5 @@ test.txt
 session.db
 venv
 app.log
+agent.log
+agents/FSAgent/access_control/generated_client_aliases.json
