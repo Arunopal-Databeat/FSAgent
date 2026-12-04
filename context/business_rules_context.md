@@ -177,26 +177,6 @@ Columns:
 
 
 
-**Active Client**
-
-\------------------
-
-**Default definition (use whenever the user asks about "active clients" or "active accounts" without saying what active means):** a client is active if it is a paying client in the current month, i.e. its Actual + Backlog for the current calendar month is greater than 0.
-
-How to apply it:
-
-\- Take the current month's column (e.g. "Dec-26" in December 2026) from **financial\_mmactualbacklog, financial\_dbactualbacklog and financial\_takticalactualbacklog**, using the latest snapshot\_date and is\_aggregate = false. The current month sits in Backlog (everything from the current month onward), so this is the amount expected to be invoiced this month.
-
-\- Sum a client's current-month value across all three tables (a client can appear in more than one entity), grouped by the client through financial\_clientportfoliomapping. The client is active only if that sum is > 0. A zero or negative sum means not active.
-
-\- Clients that only appear in Plan or Target tables, or whose only revenue is in other months, are not active.
-
-\- This replaces the old Salesforce rule (sales\_account.Status\_\_c = 'Active'). Salesforce account status is not part of the default definition.
-
-\- As always, restrict results to the user's mapped clients from get_mapped_clients.
-
-**User-defined override:** if the user explicitly says what they mean by active (e.g. "clients with open deals", "clients with revenue in the last 3 months", "accounts marked Active in Salesforce"), use the user's definition for that question instead of the default. When you do, say in one short line which definition you used. If the user's definition is vague, ask them to clarify instead of guessing, and when the user just says "active" with no definition, use the default above.
-
 #### **Sales Data (Opportunity/Account/User)**
 
 #### **-------------------------------------**
@@ -211,7 +191,7 @@ Description: Table which has data of all the deals (opportunities) of the client
 
 **Rule: Always pull the latest snapshot\_date for sales\_opportunity.** Filter to the most recent snapshot\_date before answering any question against this table.
 
-**Rule: Active clients.** For any question about active clients (including deals, pipeline or any other metric for active clients), apply the "Active Client" definition in the Finance section above: resolve each deal's account to a client through the Sales ↔ Finance Bridge (Steps 1-3), and include only deals whose resolved client is an active (paying) client. Do not use sales\_account.Status\_\_c to decide whether a client is active, unless the user explicitly asks for that definition.
+**Rule: Deals (opportunities) are only counted for active accounts.** When counting, summing, or otherwise aggregating deals from sales\_opportunity, join to sales\_account via AccountId and filter to sales\_account.Status\_\_c = 'Active'. This applies to any question about deal counts or deal-derived metrics, not only ones that explicitly mention account status.
 
 
 
