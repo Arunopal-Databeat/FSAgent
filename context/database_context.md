@@ -249,6 +249,8 @@ Taktical FY27 Plan & Target
 
 Steps 1-3 apply to specific account attribution (Use Case B). All 4 steps apply to broad group/entity classification (Use Case A) — stop at the first step that returns a match.
 
+IMPORTANT — how to compare names in Steps 1-3: matching is case-insensitive and ignores leading/trailing spaces. Compare with lower(trim(...)) on both sides, e.g. lower(trim(a."Name")) = lower(trim(m."SF Client Name")) (Step 2) and lower(trim(a."Name")) = lower(trim(m."Client Entity")) (Step 3); for Step 1 use trim(a."Client_ID__c") = trim(m."MM ID"). Salesforce and the mapping sheet often differ only in capitalization (e.g. "Freedomcare" vs "FreedomCare"), and a plain = would wrongly leave those deals unmatched. Never match on blank values: skip rows where the trimmed value is NULL or an empty string, so blanks do not match each other.
+
 IMPORTANT — access control on Step 4 rows: a row that only matches via Step 4 (Steps 1-3 all failed) has no resolved client — it is only known to belong to an Operational Group, not to a specific client, so it cannot be checked against the user's mapped client list. Never expose such a row's individual fields (deal name, account name, ACV, stage, close date, etc.). It may only be reported as part of an aggregate count/sum at the Operational Group level, and only for groups the user already has mapped clients in.
 
 ### Finance Tables ↔ Central Mapping Sheet
