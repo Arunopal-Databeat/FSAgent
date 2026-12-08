@@ -108,12 +108,14 @@ Used wherever weighted pipeline is blended with Actual/Backlog to build revenue 
 - **ACV FY27 (Current FY)** — ACV for the current financial year
 - **WTD Pipeline FY27 (Current FY)** — WTD Pipeline for the current financial year
 
-The same spreading logic applies to both ACV and WTD Pipeline; a deal's total value is spread across the months **following its close date**:
+The same spreading logic applies to both ACV and WTD Pipeline; a deal's total value is spread across the months **following its revenue start date** (the Opportunity's `Revenue_Start_Date__c` — never `CloseDate`):
 
-- **Close-date month:**
-  - If close date is **on/after the 25th** of the month → contributes **0** for that month
-  - If close date is **before the 25th** → contributes a prorated amount: `Monthly Amount × (Days in month − Close Date) ÷ Days in month` *(days-remaining share of that month)*
-- **Every month after the close-date month** → full Monthly Amount (Total ACV or WTD Pipeline ÷ 12)
+- **Revenue-start month:**
+  - If revenue start date is **on/after the 25th** of the month → contributes **0** for that month
+  - If revenue start date is **before the 25th** → contributes a prorated amount: `Monthly Amount × (Days in month − Revenue Start Day) ÷ Days in month` *(days-remaining share of that month)*
+- **Every month after the revenue-start month** → full Monthly Amount (Total ACV or WTD Pipeline ÷ 12)
+
+A deal whose `Revenue_Start_Date__c` is NULL cannot be placed in a month. Leave it out of the spread, and tell the user how many deals (and how much WTD Pipeline / ACV) were left out. Do not substitute `CloseDate` for a missing revenue start date. `CloseDate` still drives questions that are about closing itself, such as Past Close Date Deals.
 
 **Worked example:**
 
@@ -121,7 +123,7 @@ The same spreading logic applies to both ACV and WTD Pipeline; a deal's total va
 |---|---|---|
 | ACV | $1,000 | $800 |
 | WTD Pipeline | $500 | $700 |
-| Close Date | Jul 15, 2026 | Jul 26, 2026 |
+| Revenue Start Date | Jul 15, 2026 | Jul 26, 2026 |
 | Monthly ACV (÷12) | $83.33 | $66.67 |
 | Monthly WTD (÷12) | $41.67 | $58.33 |
 | July contribution (WTD) | $21.51 (prorated — before the 25th; July has 31 days, 31−15=16 days remaining) | $0 (on/after the 25th) |

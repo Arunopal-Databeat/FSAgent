@@ -2,8 +2,16 @@ import json
 import logging
 
 logger = logging.getLogger("fsagent")
-from ..access_control.configure_masking import CLIENT_ALIAS, UNIQUE_CLIENTS
+from ..access_control.configure_masking import CLIENT_ALIAS, NAME_VARIANTS, UNIQUE_CLIENTS
+from ..access_control.name_masking import NameMasker, build_name_aliases
 from ..tools.memory_tools import _fetch_all
+
+_MASKER = NameMasker(
+    build_name_aliases(
+        {client: CLIENT_ALIAS[client] for client in UNIQUE_CLIENTS if client in CLIENT_ALIAS},
+        NAME_VARIANTS,
+    )
+)
 
 
 def add_user_email_agent_callback(callback_context):
@@ -25,18 +33,11 @@ def add_user_email_agent_callback(callback_context):
 
 
 def mask_client_names(text):
-    for client in sorted(UNIQUE_CLIENTS, key=len, reverse=True):
-        alias = CLIENT_ALIAS.get(client)
-        if alias:
-            text = text.replace(client, alias)
-    return text
+    return _MASKER.mask(text)
+
 
 def unmask_client_aliases(text):
-    for client in sorted(UNIQUE_CLIENTS, key=len, reverse=True):
-        alias = CLIENT_ALIAS.get(client)
-        if alias:
-            text = text.replace(alias, client)
-    return text
+    return _MASKER.unmask(text)
 
 
 def mask_before_agent_callback(callback_context):

@@ -2,6 +2,7 @@ import logging
 import time
 
 from ..tools.db_connection import get_connection
+from .name_masking import group_name_variants
 
 logger = logging.getLogger("fsagent")
 
@@ -10,6 +11,7 @@ REFRESH_INTERVAL_SECONDS = 24 * 60 * 60
 _cache = {
     "data": None,
     "all_clients": None,
+    "name_variants": None,
     "checked_at": None,
     "write_counters": None,
 }
@@ -63,6 +65,28 @@ def _fetch_email_client_access(cur):
     return access, all_clients
 
 
+def _fetch_name_variants(cur):
+    cur.execute(
+        """
+        SELECT "Client Name", "SF Client Name"
+        FROM "financial_clientportfoliomapping"
+        WHERE "Client Name" IS NOT NULL AND ("Portfolio Lead Email" IS NOT NULL OR "Client Partner Email" IS NOT NULL)
+        UNION
+        SELECT "Client Name", "Client Entity"
+        FROM "financial_clientportfoliomapping"
+        WHERE "Client Name" IS NOT NULL AND ("Portfolio Lead Email" IS NOT NULL OR "Client Partner Email" IS NOT NULL)
+        UNION
+        SELECT m."Client Name", a."Name"
+        FROM "sales_account" a
+        JOIN "financial_clientportfoliomapping" m ON a."Client_ID__c" = m."MM ID"
+        WHERE a."Client_ID__c" <> ''
+          AND m."Client Name" IS NOT NULL
+          AND (m."Portfolio Lead Email" IS NOT NULL OR m."Client Partner Email" IS NOT NULL)
+        """
+    )
+    return group_name_variants(cur.fetchall())
+
+
 def _refresh_if_needed():
     now = time.time()
     if (
@@ -81,6 +105,7 @@ def _refresh_if_needed():
         return
 
     _cache["data"], _cache["all_clients"] = _fetch_email_client_access(cur)
+    _cache["name_variants"] = _fetch_name_variants(cur)
     _cache["write_counters"] = write_counters
     logger.info(
         "access control tables refreshed, %d emails mapped",
@@ -96,6 +121,11 @@ def get_email_client_access():
 def get_all_clients():
     _refresh_if_needed()
     return _cache["all_clients"]
+
+
+def get_name_variants():
+    _refresh_if_needed()
+    return _cache["name_variants"]
 
 
 # EMAIL_CLIENT_ACCESS = {

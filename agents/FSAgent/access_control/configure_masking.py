@@ -6,12 +6,13 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".env"), override=True)
 os.environ["ANTHROPIC_API_KEY"] = os.environ["ANTHROPIC_API_KEY"].strip()
 
-from .configure_tables import get_all_clients
-import litellm
+from .alias_generation import assign_aliases, validate_aliases
+from .configure_tables import get_all_clients, get_name_variants
 
 logger = logging.getLogger("fsagent")
 
 UNIQUE_CLIENTS = sorted(get_all_clients())
+NAME_VARIANTS = get_name_variants()
 
 _GENERATED_ALIASES_PATH = os.path.join(os.path.dirname(__file__), "generated_client_aliases.json")
 
@@ -23,11 +24,7 @@ def _load_generated_aliases():
     return {}
 
 
-def _save_generated_aliases(aliases):
-    with open(_GENERATED_ALIASES_PATH, "w") as f:
-        json.dump(aliases, f, indent=2, sort_keys=True)
-
-CLIENT_ALIAS = {
+_STATIC_CLIENT_ALIAS = {
     "AdLib Media": "SilentFalcon",
     "Amazon": "AzureBaker",
     "AmpAgency": "GraniteBridge",
@@ -152,53 +149,13 @@ CLIENT_ALIAS = {
     "inMarket": "MarigoldCartwright",
 }
 
-_generated_aliases = _load_generated_aliases()
-CLIENT_ALIAS.update(_generated_aliases)
+_LIVE_CLIENTS = [client for client in UNIQUE_CLIENTS if client != "ALL CLIENTS NO RESTRICTIONS"]
+_SEED_ALIASES = {**_STATIC_CLIENT_ALIAS, **_load_generated_aliases()}
 
-STALE_ALIASES = sorted(set(CLIENT_ALIAS) - set(UNIQUE_CLIENTS) - {"ALL CLIENTS NO RESTRICTIONS"})
-for client in STALE_ALIASES:
-    del CLIENT_ALIAS[client]
-    _generated_aliases.pop(client, None)
+CLIENT_ALIAS = assign_aliases(_LIVE_CLIENTS, _SEED_ALIASES)
+validate_aliases(_LIVE_CLIENTS, CLIENT_ALIAS)
 
-if STALE_ALIASES:
-    logger.info(f"STALE_ALIASES removed : {STALE_ALIASES}")
-    _save_generated_aliases(_generated_aliases)
-
-MISSING_CLIENTS = sorted(set(UNIQUE_CLIENTS) - set(CLIENT_ALIAS))
-MISSING_CLIENTS = sorted(set(MISSING_CLIENTS) - {"ALL CLIENTS NO RESTRICTIONS"})
-
-logger.info(f"MISSING_CLIENTS : {MISSING_CLIENTS}")
-
-
-def _generate_alias(MISSING_CLIENTS):
-    if not MISSING_CLIENTS:
-        logger.info("No missing clients")
-        return None
-    else:
-        prompt = (
-            f"Generate a unique two-word code name alias for each item in this list : {MISSING_CLIENTS} similar to this : {CLIENT_ALIAS}"
-            "Use varied styles across the list: Adjective+Animal, Colour+Job, and unrelated Two-word code names"
-            f"Keep each alias exactly two words, no reused word across entries, and no obvious link to the original name. The generated aliases should not match the ones in {CLIENT_ALIAS}"
-            "Output one line per client in this exact format: ClientName|ALIAS"
-        )
-        response = litellm.completion(
-            model="anthropic/claude-sonnet-5",
-            messages=[{"role": "user", "content": prompt}],
-        )
-        content = response["choices"][0]["message"]["content"].strip()
-
-        generated = {}
-        for line in content.splitlines():
-            line = line.strip()
-            if not line or "|" not in line:
-                continue
-            client, alias = line.split("|", 1)
-            generated[client.strip()] = alias.strip()
-
-        CLIENT_ALIAS.update(generated)
-        _generated_aliases.update(generated)
-        _save_generated_aliases(_generated_aliases)
-        logger.info(f"New client aliases: {generated}")
-        return generated
-
-generated_aliases = _generate_alias(MISSING_CLIENTS)
+NEWLY_ALIASED_CLIENTS = sorted(
+    client for client, alias in CLIENT_ALIAS.items() if _SEED_ALIASES.get(client) != alias
+)
+logger.info(f"NEWLY_ALIASED_CLIENTS : {NEWLY_ALIASED_CLIENTS}")

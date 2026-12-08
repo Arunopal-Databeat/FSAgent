@@ -263,6 +263,10 @@ Columns:
 
 \- Project\_Duration\_\_c (CharField) - Duration of the project of this deal
 
+\- Portfolio\_Lead\_\_c (CharField) - Portfolio lead typed on the deal, mostly a person's full name (e.g. "Sarah Rose"). Blank (empty string, not NULL) on most deals. It is not in the same format as financial\_clientportfoliomapping."Portfolio Lead" (short names such as "Sarah" or "Dacha"), so never join or compare the two. For questions about a portfolio lead's deals or pipeline, use the mapping's "Portfolio Lead" through the resolved client, not this field.
+
+\- Revenue\_Start\_Date\_\_c (DateField) - Date revenue from the deal is expected to start, usually after CloseDate. Weighted pipeline and ACV are spread by month from this date instead of CloseDate (see the Weighted Pipeline Spread Logic in the Technical Context). It is a real date (unlike Go\_Live\_Date\_\_c, which is text), so it can be compared and grouped by month/quarter/FY directly. Often NULL, especially on closed deals, so exclude NULLs when analysing it and say how many deals were left out.
+
 
 
 **sales\_account**

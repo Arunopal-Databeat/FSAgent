@@ -12,28 +12,39 @@ sales_opportunity and sales_account are also client-scoped, even though neither 
 
 Call get_mapped_clients once per conversation, on the very first question asked — regardless of topic, and even if that question doesn't appear to need a query — rather than waiting until a client-scoped table is actually queried.
 
-Examples:
+Examples (every table is restricted to its latest snapshot_date, as every query must be — without it each row is counted once per snapshot and totals come out about twice as large):
 
 - Wrong (includes placeholder rows, double-counts against real clients):
-  SELECT SUM("FY27 Total") FROM financial_mmtargetportfolio;
+  SELECT SUM("FY27 Total") FROM financial_mmtargetportfolio
+  WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM financial_mmtargetportfolio);
 
 - Right (client-level total, placeholders excluded):
-  SELECT SUM("FY27 Total") FROM financial_mmtargetportfolio WHERE is_aggregate = false;
+  SELECT SUM("FY27 Total") FROM financial_mmtargetportfolio
+  WHERE is_aggregate = false
+    AND snapshot_date = (SELECT MAX(snapshot_date) FROM financial_mmtargetportfolio);
 
 - Wrong (fragile, will miss/mismatch rows like "EC Target" or catch legitimate client names containing "target"):
-  SELECT * FROM financial_dbplantarget WHERE "Account" NOT ILIKE '%target%' AND "Account" NOT ILIKE '%board%';
+  SELECT * FROM financial_dbplantarget
+  WHERE "Account" NOT ILIKE '%target%' AND "Account" NOT ILIKE '%board%'
+    AND snapshot_date = (SELECT MAX(snapshot_date) FROM financial_dbplantarget);
 
 - Right (same intent, reliable):
-  SELECT * FROM financial_dbplantarget WHERE is_aggregate = false;
+  SELECT * FROM financial_dbplantarget
+  WHERE is_aggregate = false
+    AND snapshot_date = (SELECT MAX(snapshot_date) FROM financial_dbplantarget);
 
 - If you actually want the pre-computed rollup/company-wide total (e.g. "what's the total NC target across all clients"), query the is_aggregate = true row directly instead of summing client rows yourself:
-  SELECT "FY27 Total" FROM financial_mmtargetportfolio WHERE is_aggregate = true AND "Client Name" = 'NC Target';
+  SELECT "FY27 Total" FROM financial_mmtargetportfolio
+  WHERE is_aggregate = true AND "Client Name" = 'NC Target'
+    AND snapshot_date = (SELECT MAX(snapshot_date) FROM financial_mmtargetportfolio);
 
-- Joining to the mapping table should also filter first, so placeholder rows don't produce spurious/null-matched join rows:
+- Joining to the mapping table should also filter first, so placeholder rows don't produce spurious/null-matched join rows, and must restrict both tables to their latest snapshot_date so rows are not repeated once per snapshot:
   SELECT b."Client Name", b."Total", m."Portfolio Lead"
   FROM financial_mmactualbacklog b
   JOIN financial_clientportfoliomapping m ON m."Client Name" = b."Client Name"
-  WHERE b.is_aggregate = false;
+  WHERE b.is_aggregate = false
+    AND b.snapshot_date = (SELECT MAX(snapshot_date) FROM financial_mmactualbacklog)
+    AND m.snapshot_date = (SELECT MAX(snapshot_date) FROM financial_clientportfoliomapping);
 
 ## Table: public.sales_opportunity
 
@@ -64,6 +75,8 @@ Examples:
 | Revenue_Type__c | text |
 | LastActivityInDays | integer |
 | Project_Duration__c | text |
+| Portfolio_Lead__c | text (full name typed on the deal, e.g. 'Sarah Rose'; '' on most rows) |
+| Revenue_Start_Date__c | date |
 
 ## Table: public.sales_account
 
@@ -251,11 +264,52 @@ Steps 1-3 apply to specific account attribution (Use Case B). All 4 steps apply 
 
 IMPORTANT — how to compare names in Steps 1-3: matching is case-insensitive and ignores leading/trailing spaces. Compare with lower(trim(...)) on both sides, e.g. lower(trim(a."Name")) = lower(trim(m."SF Client Name")) (Step 2) and lower(trim(a."Name")) = lower(trim(m."Client Entity")) (Step 3); for Step 1 use trim(a."Client_ID__c") = trim(m."MM ID"). Salesforce and the mapping sheet often differ only in capitalization (e.g. "Freedomcare" vs "FreedomCare"), and a plain = would wrongly leave those deals unmatched. Never match on blank values: skip rows where the trimmed value is NULL or an empty string, so blanks do not match each other.
 
+IMPORTANT — snapshots: financial_clientportfoliomapping, sales_account, sales_opportunity and every financial_* table keep up to two snapshot_date values. Every query must restrict each table it reads to that table's latest snapshot_date. A join to the mapping table that does not do this repeats every row once per snapshot, and each extra join to it multiplies the repeats again — counts, ACV and revenue then come out several times too large.
+
+IMPORTANT — always attribute an account to its client with the resolver below, copied as written. Never write the 3-step fallback yourself as separate LEFT JOINs with COALESCE. The resolver reads the latest snapshot of both tables, returns at most one client per account, and drops any account that cannot be attributed to exactly one client:
+- Unmapped: none of the steps matched.
+- Ambiguous: the first step that matched returned more than one distinct client (for example a Client Entity shared by two clients). Never pick one of them — the account is excluded from results, row-level listings and aggregates alike, exactly like an unmapped account.
+
+#### Account → client resolver (canonical — copy as written)
+
+```sql
+WITH latest_map AS (
+  SELECT * FROM financial_clientportfoliomapping
+  WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM financial_clientportfoliomapping)
+),
+latest_acc AS (
+  SELECT * FROM sales_account
+  WHERE snapshot_date = (SELECT MAX(snapshot_date) FROM sales_account)
+),
+candidates AS (
+  SELECT a."Id" AS account_id, 1 AS step, m."Client Name" AS client
+  FROM latest_acc a JOIN latest_map m ON trim(a."Client_ID__c") = trim(m."MM ID") AND trim(a."Client_ID__c") <> ''
+  UNION
+  SELECT a."Id", 2, m."Client Name"
+  FROM latest_acc a JOIN latest_map m ON lower(trim(a."Name")) = lower(trim(m."SF Client Name")) AND trim(a."Name") <> ''
+  UNION
+  SELECT a."Id", 3, m."Client Name"
+  FROM latest_acc a JOIN latest_map m ON lower(trim(a."Name")) = lower(trim(m."Client Entity")) AND trim(a."Name") <> ''
+),
+first_step AS (
+  SELECT account_id, MIN(step) AS step FROM candidates GROUP BY account_id
+),
+resolved AS (
+  SELECT c.account_id, MIN(c.client) AS resolved_client
+  FROM candidates c
+  JOIN first_step f ON f.account_id = c.account_id AND f.step = c.step
+  GROUP BY c.account_id
+  HAVING COUNT(DISTINCT c.client) = 1
+)
+```
+
+Append your own SELECT after it, or add further CTEs separated by commas. Join sales_opportunity with o."AccountId" = r.account_id (alias resolved as r). latest_acc exposes the sales_account columns (e.g. "Name", "Type") and latest_map exposes the mapping columns (e.g. "Operational Group", "Portfolio Lead"); join latest_map on latest_map."Client Name" = r.resolved_client. Apply the get_mapped_clients filter to r.resolved_client.
+
 IMPORTANT — access control on Step 4 rows: a row that only matches via Step 4 (Steps 1-3 all failed) has no resolved client — it is only known to belong to an Operational Group, not to a specific client, so it cannot be checked against the user's mapped client list. Never expose such a row's individual fields (deal name, account name, ACV, stage, close date, etc.). It may only be reported as part of an aggregate count/sum at the Operational Group level, and only for groups the user already has mapped clients in.
 
 ### Finance Tables ↔ Central Mapping Sheet
 
-All finance tables join back to financial_clientportfoliomapping using client name (and MM ID where available) as the key:
+All finance tables join back to financial_clientportfoliomapping using client name (and MM ID where available) as the key, with both sides restricted to their latest snapshot_date:
 
 | Table A | Column A | Table B | Column B |
 |---|---|---|---|
