@@ -56,9 +56,38 @@ class NameMasker:
         self._name_for = {alias: name for name, alias in self._alias_for.items()}
         self._mask_pattern = _pattern(self._alias_for)
         self._unmask_pattern = _pattern(self._name_for)
+        # Every proper prefix of every alias, including a whole alias that is also the start of a
+        # longer one (MarbleSummit vs MarbleSummit_8e76). Used to spot an alias cut by a stream chunk.
+        self._alias_prefixes = {alias[:end] for alias in self._name_for for end in range(1, len(alias))}
+        self._longest_alias = max(map(len, self._name_for), default=0)
 
     def mask(self, text):
         return _substitute(self._mask_pattern, self._alias_for, text)
 
     def unmask(self, text):
         return _substitute(self._unmask_pattern, self._name_for, text)
+
+    def pending_alias_length(self, text):
+        for length in range(min(len(text), self._longest_alias - 1), 0, -1):
+            if text[-length:] in self._alias_prefixes:
+                return length
+        return 0
+
+
+class StreamUnmasker:
+    """Unmasks streamed chunks without letting a chunk boundary split an alias.
+
+    The model streams text in small pieces and an alias can be cut between two of them, so
+    unmasking each piece alone misses it. The tail of each piece that could still grow into an
+    alias is held back and joined with the next piece before unmasking.
+    """
+
+    def __init__(self, masker):
+        self._masker = masker
+        self._held = ""
+
+    def feed(self, chunk):
+        text = self._held + chunk
+        keep = len(text) - self._masker.pending_alias_length(text)
+        self._held = text[keep:]
+        return self._masker.unmask(text[:keep])

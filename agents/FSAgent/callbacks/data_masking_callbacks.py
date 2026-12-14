@@ -3,7 +3,7 @@ import logging
 
 logger = logging.getLogger("fsagent")
 from ..access_control.configure_masking import CLIENT_ALIAS, NAME_VARIANTS, UNIQUE_CLIENTS
-from ..access_control.name_masking import NameMasker, build_name_aliases
+from ..access_control.name_masking import NameMasker, StreamUnmasker, build_name_aliases
 from ..tools.memory_tools import _fetch_all
 
 _MASKER = NameMasker(
@@ -32,6 +32,10 @@ def add_user_email_agent_callback(callback_context):
     return None
 
 
+# One unmasker per in-flight response, so a chunk boundary inside an alias is repaired across chunks.
+_STREAM_UNMASKERS = {}
+
+
 def mask_client_names(text):
     return _MASKER.mask(text)
 
@@ -48,14 +52,28 @@ def mask_before_agent_callback(callback_context):
 
 
 def unmask_after_model_callback(callback_context, llm_response):
+    # Partial chunks can cut an alias in two, so they go through a per-response stream unmasker.
+    # The final (non-partial) response carries the full text and is unmasked whole.
+    is_partial = bool(getattr(llm_response, "partial", False))
+    key = callback_context.invocation_id
+    stream = None
+    if is_partial:
+        stream = _STREAM_UNMASKERS.setdefault(key, StreamUnmasker(_MASKER))
+    else:
+        _STREAM_UNMASKERS.pop(key, None)
+
     if llm_response.content and llm_response.content.parts:
         for part in llm_response.content.parts:
             if getattr(part, "text", None):
-                part.text = unmask_client_aliases(part.text)
+                if stream is not None and not getattr(part, "thought", False):
+                    part.text = stream.feed(part.text)
+                else:
+                    part.text = unmask_client_aliases(part.text)
     return llm_response
 
 
 def unmask_after_agent_callback(callback_context):
+    _STREAM_UNMASKERS.pop(callback_context.invocation_id, None)
     response_text = ""
     for event in reversed(callback_context.session.events):
         if event.invocation_id != callback_context.invocation_id:
