@@ -68,9 +68,14 @@ class NameMasker:
         return _substitute(self._unmask_pattern, self._name_for, text)
 
     def pending_alias_length(self, text):
-        for length in range(min(len(text), self._longest_alias - 1), 0, -1):
-            if text[-length:] in self._alias_prefixes:
-                return length
+        # The tail of text that might still become an alias once more text arrives. It may not start
+        # inside an alias that is already complete: GeyserMeteor must not be cut at "Meteor" just
+        # because MeteorOrbit is also an alias. It may start at the beginning of one that could extend.
+        found = self._unmask_pattern.finditer(text) if self._unmask_pattern else ()
+        spans = [match.span() for match in found]
+        for start in range(max(0, len(text) - self._longest_alias + 1), len(text)):
+            if text[start:] in self._alias_prefixes and not any(a < start < b for a, b in spans):
+                return len(text) - start
         return 0
 
 

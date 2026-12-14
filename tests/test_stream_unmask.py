@@ -66,6 +66,33 @@ class StreamUnmaskTest(unittest.TestCase):
             streamed = "".join(stream(self.masker, pieces + [" "]))  # trailing chunk flushes any held tail
             self.assertEqual(streamed.rstrip(" "), self.masker.unmask(text).rstrip(" "), f"{pieces!r}")
 
+    def test_alias_whose_ending_starts_another_alias_is_not_cut(self):
+        # seen on prod: GeyserMeteor arrived as 'G' + 'eyserMeteor'; its ending 'Meteor' also starts
+        # the alias MeteorOrbit, and the tail was held there, so 'Geyser' leaked out on its own
+        masker = name_masking.NameMasker({"Freestar": "GeyserMeteor", "The Kite Factory": "MeteorOrbit"})
+        out = "".join(stream(masker, ["| Forbes |\n| ", "G", "eyserMeteor", " |\n\nA few notes"]))
+        self.assertEqual(out, "| Forbes |\n| Freestar |\n\nA few notes")
+        # the other alias still resolves when it really is split
+        out = "".join(stream(masker, ["| Meteor", "Orbit | x"]))
+        self.assertEqual(out, "| The Kite Factory | x")
+
+    def test_random_chunking_with_heavily_overlapping_aliases(self):
+        rng = random.Random(5)
+        words = ["Geyser", "Meteor", "Orbit", "Lantern", "Cinder", "Odyssey", "Pixel", "Zenith", "Proton", "Copper"]
+        for trial in range(300):
+            aliases = set()
+            while len(aliases) < 12:  # compound aliases whose halves recur as the start of other aliases
+                aliases.add("".join(rng.sample(words, rng.choice([1, 2, 2, 3]))))
+            names = {f"Client {i}": a for i, a in enumerate(sorted(aliases))}
+            masker = name_masking.NameMasker(names)
+            for _ in range(40):
+                pool = list(aliases) + ["x", " | ", "\n", "Meteor", "Geyser", "G"]
+                text = "".join(rng.choice(pool) for _ in range(rng.randint(1, 10)))
+                cuts = sorted(rng.sample(range(1, len(text)), min(len(text) - 1, rng.randint(0, 6)))) if len(text) > 1 else []
+                pieces = [text[a:b] for a, b in zip([0] + cuts, cuts + [len(text)])]
+                streamed = "".join(stream(masker, pieces + [" "]))
+                self.assertEqual(streamed.rstrip(" "), masker.unmask(text).rstrip(" "), f"{sorted(aliases)} {pieces!r}")
+
     def test_final_chunk_tail_is_held_back_not_emitted_half_unmasked(self):
         # the final non-partial response carries the full text, so a held tail is never shown wrong
         self.assertEqual(stream(self.masker, ["done MarbleS"]), ["done "])
